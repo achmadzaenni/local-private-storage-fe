@@ -13,6 +13,7 @@ import {
   FiImage,
   FiMaximize2,
   FiCheck,
+  FiEdit2,
 } from 'react-icons/fi';
 import { FileItem } from '@/types/explorer';
 
@@ -26,6 +27,7 @@ interface FileDetailModalProps {
   onCopy: (item: FileItem) => void;
   onDelete: (item: FileItem) => void;
   onOpenViewer?: (item: FileItem) => void;
+  onRename?: (item: FileItem) => void;
 }
 
 export const FileDetailModal: React.FC<FileDetailModalProps> = ({
@@ -38,6 +40,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
   onCopy,
   onDelete,
   onOpenViewer,
+  onRename,
 }) => {
   const [copied, setCopied] = useState(false);
   const [isFullPreview, setIsFullPreview] = useState(false);
@@ -63,7 +66,7 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-3xl bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-bottom-8 sm:zoom-in-95 duration-200"
+        className="w-full sm:max-w-3xl bg-neutral-900 border-t sm:border border-neutral-800 rounded-t-3xl sm:rounded-2xl max-h-[92vh] sm:max-h-[85vh] flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-bottom-8 sm:zoom-in-95 duration-200 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:pb-0"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-neutral-800 shrink-0">
@@ -86,7 +89,6 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
           <div className="sm:col-span-7 p-4 bg-neutral-950 flex flex-col items-center justify-center border-b sm:border-b-0 sm:border-r border-neutral-800 relative min-h-[220px]">
             {isImage && item.url ? (
               <div className="relative w-full h-full flex items-center justify-center">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={item.url}
                   alt={item.name}
@@ -193,6 +195,18 @@ export const FileDetailModal: React.FC<FileDetailModalProps> = ({
                 <FiDownload className="text-sm" />
                 <span>Download</span>
               </button>
+
+              {onRename && (
+                <button
+                  type="button"
+                  onClick={() => onRename(item)}
+                  className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 active:bg-neutral-650 text-neutral-200 text-xs font-semibold border border-neutral-700 transition-colors cursor-pointer touch-manipulation"
+                  title="Ganti nama file"
+                >
+                  <FiEdit2 className="text-xs text-blue-400" />
+                  <span>Ganti Nama</span>
+                </button>
+              )}
 
               <button
                 type="button"

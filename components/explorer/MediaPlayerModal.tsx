@@ -20,6 +20,7 @@ import {
   FiVideo,
   FiImage,
   FiTrash2,
+  FiRefreshCw,
 } from 'react-icons/fi';
 import { FileItem, getMediaType } from '@/types/explorer';
 
@@ -55,6 +56,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
+  const [isImgLoading, setIsImgLoading] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -178,9 +180,15 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
     toPreload.forEach((idx) => {
       if (idx >= 0 && idx < mediaItems.length) {
         const item = mediaItems[idx];
-        if (getMediaType(item) === 'image' && item.url) {
-          const img = new Image();
-          img.src = item.url;
+        if (getMediaType(item) === 'image') {
+          if (item.thumbnailUrl) {
+            const thumbImg = new Image();
+            thumbImg.src = item.thumbnailUrl;
+          }
+          if (item.url) {
+            const img = new Image();
+            img.src = item.url;
+          }
         }
       }
     });
@@ -194,6 +202,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
     setSwipeOffset(0);
     setIsSwiping(false);
     setShowDeleteConfirm(false);
+    setIsImgLoading(true);
 
     const el = getMediaElement();
     if (el) {
@@ -279,7 +288,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
-      <header className="flex items-center justify-between px-3 sm:px-6 py-2.5 bg-neutral-900/90 border-b border-neutral-800 z-30 shrink-0">
+      <header className="flex items-center justify-between px-3 sm:px-6 py-2.5 pt-[calc(0.625rem+env(safe-area-inset-top,0px))] bg-neutral-900/90 border-b border-neutral-800 z-30 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-300 shrink-0">
             {currentIndex + 1} / {mediaItems.length}
@@ -420,12 +429,22 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
               </p>
             </div>
           ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
+            <div className="w-full h-full flex items-center justify-center relative">
+              {isImgLoading && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-neutral-400">
+                  <FiRefreshCw className="animate-spin text-2xl text-blue-400" />
+                  <span className="text-xs text-neutral-400 font-medium">Memuat foto asli...</span>
+                </div>
+              )}
               <img
                 src={currentItem.url}
                 alt={currentItem.name}
-                className="max-w-full max-h-full object-contain rounded-lg shadow-2xl will-change-transform"
+                decoding="async"
+                onLoad={() => setIsImgLoading(false)}
+                onError={() => setIsImgLoading(false)}
+                className={`max-w-full max-h-full object-contain rounded-lg shadow-2xl transition-opacity duration-150 relative z-10 will-change-transform ${
+                  isImgLoading ? 'opacity-0' : 'opacity-100'
+                }`}
               />
             </div>
           )}
@@ -622,7 +641,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
         </div>
       )}
 
-      <footer className="p-2 sm:p-2.5 bg-neutral-950 border-t border-neutral-800/80 shrink-0 z-20">
+      <footer className="p-2 sm:p-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] bg-neutral-950 border-t border-neutral-800/80 shrink-0 z-20">
         <div
           ref={thumbnailsContainerRef}
           className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-7xl mx-auto px-2 py-0.5"
@@ -648,6 +667,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
                     alt={item.name}
                     className="w-full h-full object-cover"
                     loading="lazy"
+                    decoding="async"
                   />
                 ) : t === 'video' ? (
                   <div className="flex flex-col items-center justify-center">

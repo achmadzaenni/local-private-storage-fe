@@ -1,0 +1,30 @@
+[
+  {
+    "id": "e9c92f71cc2c4cffa3606cfdcef5c9a3",
+    "name": "Screenshot 2026-11-14 175142.png",
+    "originalStorageId": "drive-f",
+    "originalPath": "/Screenshot 2026-11-14 175142.png",
+    "trashedFilePath": "D:\\Project\\storageup\\fe\\.trash_bin\\e9c92f71cc2c4cffa3606cfdcef5c9a3_Screenshot 2026-11-14 175142.png",
+    "size": 29158,
+    "formattedSize": "28.5 KB",
+    "extension": "png",
+    "mimeType": "image/png",
+    "deletedAt": "2026-11-16T06:11:37.575834",
+    "expiresAt": "2026-12-16T06:11:37.575834",
+    "isDirectory": false
+  },
+  {
+    "id": "269d8a57c1bd4c16a67c7744fed2a285",
+    "name": "20210825_084622.jpg",
+    "originalStorageId": "drive-e",
+    "originalPath": "/20210825_084622.jpg",
+    "trashedFilePath": "D:\\Project\\storageup\\fe\\.trash_bin\\269d8a57c1bd4c16a67c7744fed2a285_20210825_084622.jpg",
+    "size": 3687191,
+    "formattedSize": "3.5 MB",
+    "extension": "jpg",
+    "mimeType": "image/jpeg",
+    "deletedAt": "2026-11-22T01:15:43.371588",
+    "expiresAt": "2026-12-22T01:15:43.371588",
+    "isDirectory": false
+  }
+]

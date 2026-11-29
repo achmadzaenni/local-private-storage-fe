@@ -242,7 +242,7 @@ export const StorageSelectorModal: React.FC<StorageSelectorModalProps> = ({
           )}
         </div>
 
-        <div className="p-3 bg-neutral-950/80 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center justify-between">
+        <div className="p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-neutral-950/80 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center justify-between">
           <span>{filteredStorages.length} storage tersedia</span>
           {onOpenServerConfig && (
             <button

@@ -1,15 +1,17 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["*.trycloudflare.com", "localhost", "127.0.0.1"],
-  async rewrites() {
-    return [
-      {
-        source: "/api/:path*",
-        destination: "http://127.0.0.1:5000/api/:path*",
-      },
-    ];
+  output: "export",
+
+  images: {
+    unoptimized: true,
   },
+
+  allowedDevOrigins: [
+    "*.trycloudflare.com",
+    "localhost",
+    "127.0.0.1",
+  ],
 };
 
 export default nextConfig;

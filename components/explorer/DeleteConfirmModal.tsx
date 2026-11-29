@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { FiTrash2, FiX, FiAlertTriangle } from 'react-icons/fi';
+import { FiTrash2, FiX, FiAlertTriangle, FiClock } from 'react-icons/fi';
 
 interface DeleteConfirmModalProps {
   isOpen: boolean;
   itemCount: number;
   itemNames: string[];
   onClose: () => void;
-  onConfirmDelete: () => Promise<boolean>;
+  onConfirmDelete: (permanent: boolean) => Promise<boolean>;
 }
 
 export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
@@ -19,13 +19,14 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   onConfirmDelete,
 }) => {
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isPermanent, setIsPermanent] = useState(false);
 
   if (!isOpen) return null;
 
   const handleDelete = async () => {
     setIsDeleting(true);
     try {
-      const ok = await onConfirmDelete();
+      const ok = await onConfirmDelete(isPermanent);
       if (ok) {
         onClose();
       }
@@ -45,12 +46,28 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
       >
         <div className="flex items-center justify-between pb-3 border-b border-neutral-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center">
-              <FiAlertTriangle className="text-base" />
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center ${
+                isPermanent
+                  ? 'bg-rose-500/20 text-rose-400'
+                  : 'bg-amber-500/20 text-amber-400'
+              }`}
+            >
+              {isPermanent ? (
+                <FiAlertTriangle className="text-base" />
+              ) : (
+                <FiTrash2 className="text-base" />
+              )}
             </div>
             <div>
-              <h3 className="text-xs sm:text-sm font-semibold text-white">Hapus File Laptop</h3>
-              <p className="text-[11px] text-neutral-400">Tindakan ini permanen</p>
+              <h3 className="text-xs sm:text-sm font-semibold text-white">
+                {isPermanent ? 'Hapus Permanen' : 'Pindahkan ke Trash'}
+              </h3>
+              <p className="text-[11px] text-neutral-400">
+                {isPermanent
+                  ? 'Tidak dapat dipulihkan kembali'
+                  : 'Dapat dipulihkan dari Tempat Sampah'}
+              </p>
             </div>
           </div>
           <button
@@ -64,7 +81,9 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
 
         <div className="mt-4">
           <p className="text-xs text-neutral-300 leading-relaxed">
-            Apakah Anda yakin ingin menghapus{' '}
+            {isPermanent
+              ? 'Yakin ingin menghapus secara permanen '
+              : 'Pindahkan ke Tempat Sampah '}
             <strong className="text-white font-semibold">
               {itemCount} {itemCount > 1 ? 'file/folder' : 'file'}
             </strong>{' '}
@@ -85,6 +104,16 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
               )}
             </div>
           )}
+
+          <label className="mt-3.5 flex items-center gap-2 text-xs text-neutral-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={isPermanent}
+              onChange={(e) => setIsPermanent(e.target.checked)}
+              className="w-4 h-4 rounded bg-neutral-950 border-neutral-700 text-rose-600 focus:ring-0 cursor-pointer"
+            />
+            <span className="text-[11px]">Hapus permanen (lewati Trash)</span>
+          </label>
         </div>
 
         <div className="flex items-center justify-end gap-2 mt-5">
@@ -100,10 +129,20 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
             type="button"
             onClick={handleDelete}
             disabled={isDeleting}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 active:bg-rose-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shadow-md shadow-rose-600/20"
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-xs font-semibold transition-colors cursor-pointer shadow-md ${
+              isPermanent
+                ? 'bg-rose-600 hover:bg-rose-500 active:bg-rose-700 shadow-rose-600/20'
+                : 'bg-amber-600 hover:bg-amber-500 active:bg-amber-700 shadow-amber-600/20'
+            }`}
           >
             <FiTrash2 className="text-xs" />
-            <span>{isDeleting ? 'Menghapus...' : 'Ya, Hapus'}</span>
+            <span>
+              {isDeleting
+                ? 'Memproses...'
+                : isPermanent
+                ? 'Hapus Permanen'
+                : 'Pindahkan ke Trash'}
+            </span>
           </button>
         </div>
       </div>

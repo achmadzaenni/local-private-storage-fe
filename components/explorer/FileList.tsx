@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   FiFolder,
   FiFile,
@@ -8,6 +8,7 @@ import {
   FiDownload,
   FiInfo,
   FiChevronRight,
+  FiChevronDown,
   FiPlay,
   FiMusic,
 } from 'react-icons/fi';
@@ -21,7 +22,10 @@ interface FileListProps {
   onOpenFileDetail: (item: FileItem) => void;
   onOpenMediaPlayer: (item: FileItem) => void;
   onDownloadFile: (item: FileItem) => void;
+  onRenameItem?: (item: FileItem) => void;
 }
+
+const PAGE_SIZE = 60;
 
 export const FileList: React.FC<FileListProps> = ({
   items,
@@ -31,8 +35,30 @@ export const FileList: React.FC<FileListProps> = ({
   onOpenFileDetail,
   onOpenMediaPlayer,
   onDownloadFile,
+  onRenameItem,
 }) => {
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
+  const touchTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [items]);
+
   const isSelected = (path: string) => selectedPaths.includes(path);
+
+  const handleTouchStart = (item: FileItem) => {
+    if (!onRenameItem) return;
+    touchTimerRef.current = setTimeout(() => {
+      onRenameItem(item);
+    }, 600);
+  };
+
+  const handleTouchEnd = () => {
+    if (touchTimerRef.current) {
+      clearTimeout(touchTimerRef.current);
+      touchTimerRef.current = null;
+    }
+  };
 
   if (items.length === 0) {
     return (
@@ -48,9 +74,12 @@ export const FileList: React.FC<FileListProps> = ({
     );
   }
 
+  const displayedItems = items.slice(0, visibleCount);
+  const hasMore = items.length > visibleCount;
+
   return (
     <div className="p-3 sm:p-6 space-y-2 max-w-7xl mx-auto w-full">
-      {items.map((item) => {
+      {displayedItems.map((item) => {
         const selected = isSelected(item.path);
         const mType = getMediaType(item);
         const isMedia = mType === 'image' || mType === 'video' || mType === 'audio';
@@ -67,7 +96,21 @@ export const FileList: React.FC<FileListProps> = ({
                 onOpenFileDetail(item);
               }
             }}
-            className={`flex items-center justify-between p-3 rounded-2xl border transition-all cursor-pointer touch-manipulation ${
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onRenameItem?.(item);
+            }}
+            onTouchStart={() => handleTouchStart(item)}
+            onTouchEnd={handleTouchEnd}
+            onTouchMove={handleTouchEnd}
+            onContextMenu={(e) => {
+              if (onRenameItem) {
+                e.preventDefault();
+                onRenameItem(item);
+              }
+            }}
+            title="Klik untuk membuka, klik 2x atau tahan untuk ganti nama"
+            className={`flex items-center justify-between p-3 rounded-2xl border transition-all cursor-pointer touch-manipulation select-none content-visibility-auto ${
               selected
                 ? 'bg-blue-600/15 border-blue-500 ring-1 ring-blue-500'
                 : 'bg-neutral-900 border-neutral-800/80 hover:bg-neutral-850 hover:border-neutral-700'
@@ -96,6 +139,8 @@ export const FileList: React.FC<FileListProps> = ({
                   <img
                     src={item.thumbnailUrl || item.url}
                     alt={item.name}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 ) : mType === 'video' ? (
@@ -159,6 +204,19 @@ export const FileList: React.FC<FileListProps> = ({
           </div>
         );
       })}
+
+      {hasMore && (
+        <div className="flex justify-center pt-4">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-850 hover:bg-neutral-800 active:bg-neutral-750 text-neutral-200 text-xs font-semibold border border-neutral-700/80 transition-colors cursor-pointer shadow-md"
+          >
+            <FiChevronDown className="text-sm" />
+            <span>Tampilkan Lebih Banyak ({displayedItems.length} dari {items.length} file)</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

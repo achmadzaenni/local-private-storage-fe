@@ -1,8 +1,9 @@
-import { FileItem, StorageItem, ServerStatus } from '@/types/explorer';
+import { FileItem, StorageItem, ServerStatus, TrashItem } from '@/types/explorer';
 
 const STORAGE_KEY_SERVER_URL = 'gallery_local_server_url';
 const STORAGE_KEY_USE_DEMO = 'gallery_local_use_demo';
 const STORAGE_KEY_SESSION_TOKEN = 'gallery_local_session_token';
+const STORAGE_KEY_PAIRED_OTP = 'gallery_local_paired_otp';
 
 const MOCK_STORAGES: StorageItem[] = [
   {
@@ -151,6 +152,7 @@ let mockFilesDatabase: Record<string, FileItem[]> = {
 export class StorageApiService {
   private static serverUrl: string = 'http://127.0.0.1:5000';
   private static sessionToken: string = '';
+  private static pairedOtp: string = '';
   private static useDemoFallback: boolean = false;
   private static directoryCache: Map<string, { data: FileItem[]; isLive: boolean; timestamp: number }> = new Map();
   private static storagesCache: { data: StorageItem[]; isLive: boolean; timestamp: number } | null = null;
@@ -175,6 +177,11 @@ export class StorageApiService {
       const savedToken = localStorage.getItem(STORAGE_KEY_SESSION_TOKEN);
       if (savedToken) {
         this.sessionToken = savedToken;
+      }
+
+      const savedOtp = localStorage.getItem(STORAGE_KEY_PAIRED_OTP);
+      if (savedOtp) {
+        this.pairedOtp = savedOtp;
       }
 
       const savedDemo = localStorage.getItem(STORAGE_KEY_USE_DEMO);
@@ -204,6 +211,52 @@ export class StorageApiService {
     this.sessionToken = token.trim();
     if (typeof window !== 'undefined') {
       localStorage.setItem(STORAGE_KEY_SESSION_TOKEN, this.sessionToken);
+    }
+  }
+
+  public static getPairedOtp(): string {
+    return this.pairedOtp;
+  }
+
+  public static setPairedOtp(otp: string) {
+    this.pairedOtp = otp.trim().toUpperCase();
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_PAIRED_OTP, this.pairedOtp);
+    }
+  }
+
+  public static disconnect() {
+    this.sessionToken = '';
+    this.pairedOtp = '';
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(STORAGE_KEY_SESSION_TOKEN);
+      localStorage.removeItem(STORAGE_KEY_PAIRED_OTP);
+    }
+    this.clearAllCache();
+  }
+
+  public static getSyncEventsUrl(): string {
+    const tokenQuery = this.sessionToken ? `?token=${encodeURIComponent(this.sessionToken)}` : '';
+    return `${this.serverUrl}/api/sync/events${tokenQuery}`;
+  }
+
+  public static getSyncVersionUrl(): string {
+    const tokenQuery = this.sessionToken ? `?token=${encodeURIComponent(this.sessionToken)}` : '';
+    return `${this.serverUrl}/api/sync/version${tokenQuery}`;
+  }
+
+  public static async checkSyncVersion(): Promise<number | null> {
+    try {
+      const res = await fetch(this.getSyncVersionUrl(), {
+        headers: this.getHeaders(),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        return typeof json.version === 'number' ? json.version : null;
+      }
+      return null;
+    } catch {
+      return null;
     }
   }
 
@@ -244,22 +297,79 @@ export class StorageApiService {
     return headers;
   }
 
+  public static parsePairingString(input: string): { url: string; otp: string } | null {
+    if (!input || typeof input !== 'string') return null;
+    const trimmed = input.trim();
+    if (!trimmed) return null;
+
+    if (trimmed.includes('#')) {
+      const parts = trimmed.split('#');
+      const url = parts[0].trim();
+      const otp = parts[1].trim().toUpperCase();
+      if (url && otp) {
+        return { url, otp };
+      }
+    }
+
+    try {
+      const parsedUrl = new URL(trimmed);
+      const otpParam = parsedUrl.searchParams.get('otp');
+      if (otpParam) {
+        parsedUrl.searchParams.delete('otp');
+        let cleanUrl = parsedUrl.toString().replace(/\/+$/, '');
+        return { url: cleanUrl, otp: otpParam.trim().toUpperCase() };
+      }
+    } catch {}
+
+    const match = trimmed.match(/^(https?:\/\/[^\s]+)\s+(?:OTP[:\s]*|kode[:\s]*|code[:\s]*)?([A-Za-z0-9]{4,10})$/i);
+    if (match) {
+      return { url: match[1].trim(), otp: match[2].trim().toUpperCase() };
+    }
+
+    return null;
+  }
+
   public static async pairWithOtp(otp: string): Promise<{ success: boolean; message: string }> {
+    const cleanOtp = otp.trim().toUpperCase().replace(/\s+/g, '').replace(/-/g, '');
     try {
       const res = await fetch(`${this.serverUrl}/api/pair`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ otp }),
+        body: JSON.stringify({ otp: cleanOtp }),
       });
 
       if (res.ok) {
         const json = await res.json();
         this.setSessionToken(json.token);
+        this.setPairedOtp(cleanOtp);
         this.clearAllCache();
         return { success: true, message: json.message || 'Berhasil dipasangkan' };
       }
       const err = await res.json().catch(() => ({}));
       return { success: false, message: err.detail || 'Kode OTP tidak cocok' };
+    } catch {
+      return { success: false, message: 'Tidak dapat menghubungi server' };
+    }
+  }
+
+  public static async regenerateOtp(): Promise<{ success: boolean; otp?: string; message: string }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/otp/regenerate`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.otp) {
+          this.setPairedOtp(json.otp);
+        }
+        if (json.token) {
+          this.setSessionToken(json.token);
+        }
+        return { success: true, otp: json.otp, message: json.message || 'Kode OTP baru berhasil dibuat' };
+      }
+      const err = await res.json().catch(() => ({}));
+      return { success: false, message: err.detail || 'Gagal membuat kode OTP baru' };
     } catch {
       return { success: false, message: 'Tidak dapat menghubungi server' };
     }
@@ -279,7 +389,7 @@ export class StorageApiService {
 
       if (response.ok) {
         const json = await response.json().catch(() => ({}));
-        if (json.requiresAuth && !json.authenticated && !this.sessionToken) {
+        if (json.requiresAuth && !json.authenticated) {
           return 'unauthorized';
         }
         return 'connected';
@@ -476,7 +586,8 @@ export class StorageApiService {
 
   public static async deleteItems(
     storageId: string,
-    paths: string[]
+    paths: string[],
+    permanent: boolean = false
   ): Promise<{ success: boolean; message: string; isLive: boolean }> {
     try {
       const res = await fetch(`${this.serverUrl}/api/files`, {
@@ -485,13 +596,14 @@ export class StorageApiService {
         body: JSON.stringify({
           storageId,
           paths,
+          permanent,
         }),
       });
 
       if (res.ok) {
         this.invalidateDirectoryCache(storageId);
         const json = await res.json().catch(() => ({}));
-        return { success: true, message: json.message || `${paths.length} file berhasil dihapus`, isLive: true };
+        return { success: true, message: json.message || `${paths.length} file berhasil diproses`, isLive: true };
       }
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || err.message || 'Gagal menghapus file dari server');
@@ -505,7 +617,7 @@ export class StorageApiService {
           }
         });
         this.invalidateDirectoryCache(storageId);
-        return { success: true, message: `${paths.length} file berhasil dihapus (Demo Mode)`, isLive: false };
+        return { success: true, message: `${paths.length} file dipindahkan ke Tempat Sampah (Demo Mode)`, isLive: false };
       }
       return {
         success: false,
@@ -516,23 +628,29 @@ export class StorageApiService {
   }
 
   public static async moveItems(
-    storageId: string,
+    sourceStorageId: string,
     sourcePaths: string[],
-    targetFolderPath: string
+    targetFolderPath: string,
+    targetStorageId?: string
   ): Promise<{ success: boolean; message: string; isLive: boolean }> {
+    const effectiveTargetStorage = targetStorageId || sourceStorageId;
     try {
       const res = await fetch(`${this.serverUrl}/api/move`, {
         method: 'POST',
         headers: this.getHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
-          storageId,
+          sourceStorageId,
+          targetStorageId: effectiveTargetStorage,
           sourcePaths,
           targetFolderPath,
         }),
       });
 
       if (res.ok) {
-        this.invalidateDirectoryCache(storageId);
+        this.invalidateDirectoryCache(sourceStorageId);
+        if (effectiveTargetStorage !== sourceStorageId) {
+          this.invalidateDirectoryCache(effectiveTargetStorage);
+        }
         const json = await res.json().catch(() => ({}));
         return { success: true, message: json.message || `${sourcePaths.length} file berhasil dipindahkan`, isLive: true };
       }
@@ -541,7 +659,7 @@ export class StorageApiService {
     } catch (err: unknown) {
       if (this.useDemoFallback) {
         const normalizedTarget = targetFolderPath.startsWith('/') ? targetFolderPath : `/${targetFolderPath}`;
-        const targetKey = `${storageId}:${normalizedTarget}`;
+        const targetKey = `${effectiveTargetStorage}:${normalizedTarget}`;
 
         if (!mockFilesDatabase[targetKey]) {
           mockFilesDatabase[targetKey] = [];
@@ -549,7 +667,7 @@ export class StorageApiService {
 
         const movedItems: FileItem[] = [];
         Object.keys(mockFilesDatabase).forEach((key) => {
-          if (key.startsWith(`${storageId}:`)) {
+          if (key.startsWith(`${sourceStorageId}:`)) {
             const remaining: FileItem[] = [];
             mockFilesDatabase[key].forEach((item) => {
               if (sourcePaths.includes(item.path)) {
@@ -568,7 +686,10 @@ export class StorageApiService {
         });
 
         mockFilesDatabase[targetKey].push(...movedItems);
-        this.invalidateDirectoryCache(storageId);
+        this.invalidateDirectoryCache(sourceStorageId);
+        if (effectiveTargetStorage !== sourceStorageId) {
+          this.invalidateDirectoryCache(effectiveTargetStorage);
+        }
 
         return {
           success: true,
@@ -585,23 +706,26 @@ export class StorageApiService {
   }
 
   public static async copyItems(
-    storageId: string,
+    sourceStorageId: string,
     sourcePaths: string[],
-    targetFolderPath: string
+    targetFolderPath: string,
+    targetStorageId?: string
   ): Promise<{ success: boolean; message: string; isLive: boolean }> {
+    const effectiveTargetStorage = targetStorageId || sourceStorageId;
     try {
       const res = await fetch(`${this.serverUrl}/api/copy`, {
         method: 'POST',
         headers: this.getHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
-          storageId,
+          sourceStorageId,
+          targetStorageId: effectiveTargetStorage,
           sourcePaths,
           targetFolderPath,
         }),
       });
 
       if (res.ok) {
-        this.invalidateDirectoryCache(storageId);
+        this.invalidateDirectoryCache(effectiveTargetStorage);
         const json = await res.json().catch(() => ({}));
         return { success: true, message: json.message || `${sourcePaths.length} file berhasil disalin`, isLive: true };
       }
@@ -610,7 +734,7 @@ export class StorageApiService {
     } catch (err: unknown) {
       if (this.useDemoFallback) {
         const normalizedTarget = targetFolderPath.startsWith('/') ? targetFolderPath : `/${targetFolderPath}`;
-        const targetKey = `${storageId}:${normalizedTarget}`;
+        const targetKey = `${effectiveTargetStorage}:${normalizedTarget}`;
 
         if (!mockFilesDatabase[targetKey]) {
           mockFilesDatabase[targetKey] = [];
@@ -618,7 +742,7 @@ export class StorageApiService {
 
         const copiedItems: FileItem[] = [];
         Object.keys(mockFilesDatabase).forEach((key) => {
-          if (key.startsWith(`${storageId}:`)) {
+          if (key.startsWith(`${sourceStorageId}:`)) {
             mockFilesDatabase[key].forEach((item) => {
               if (sourcePaths.includes(item.path)) {
                 const newName = `copy_${item.name}`;
@@ -636,7 +760,7 @@ export class StorageApiService {
         });
 
         mockFilesDatabase[targetKey].push(...copiedItems);
-        this.invalidateDirectoryCache(storageId);
+        this.invalidateDirectoryCache(effectiveTargetStorage);
 
         return {
           success: true,
@@ -648,6 +772,201 @@ export class StorageApiService {
         success: false,
         message: err instanceof Error ? err.message : 'Server tidak tersambung',
         isLive: false,
+      };
+    }
+  }
+
+  public static async getTrash(): Promise<{ data: TrashItem[]; retentionDays: number; isLive: boolean }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/trash`, {
+        headers: this.getHeaders(),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const tokenQuery = this.sessionToken ? `&token=${encodeURIComponent(this.sessionToken)}` : '';
+        const list: TrashItem[] = (json.data || []).map((it: TrashItem) => {
+          const ext = (it.extension || '').toLowerCase();
+          const isImg =
+            !it.isDirectory &&
+            ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'svg', 'heic', 'bmp'].includes(ext);
+          const isVid =
+            !it.isDirectory &&
+            ['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v'].includes(ext);
+          const isAud =
+            !it.isDirectory &&
+            ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg'].includes(ext);
+          const mType = isImg ? 'image' : isVid ? 'video' : isAud ? 'audio' : 'other';
+          const viewUrl = isImg || isVid || isAud
+            ? `${this.serverUrl}/api/trash/view?id=${encodeURIComponent(it.id)}${tokenQuery}`
+            : undefined;
+          return {
+            ...it,
+            mediaType: it.mediaType || mType,
+            url: viewUrl,
+            thumbnailUrl: viewUrl,
+          };
+        });
+        return { data: list, retentionDays: json.retentionDays || 30, isLive: true };
+      }
+      throw new Error('Gagal mengambil data tempat sampah');
+    } catch {
+      return { data: [], retentionDays: 30, isLive: false };
+    }
+  }
+
+  public static async renameItem(
+    storageId: string,
+    path: string,
+    newName: string
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/rename`, {
+        method: 'POST',
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ storageId, path, newName }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        this.invalidateDirectoryCache(storageId);
+        return { success: true, message: json.message || 'Nama berhasil diubah' };
+      }
+      throw new Error(json.detail || 'Gagal mengubah nama');
+    } catch (e: unknown) {
+      if (this.useDemoFallback) {
+        this.invalidateDirectoryCache(storageId);
+        return { success: true, message: `Nama berhasil diubah menjadi ${newName} (Demo Mode)` };
+      }
+      return { success: false, message: e instanceof Error ? e.message : 'Gagal mengubah nama' };
+    }
+  }
+
+  public static async renameTrashItem(
+    trashId: string,
+    newName: string
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/trash/rename`, {
+        method: 'POST',
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ trashId, newName }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        return { success: true, message: json.message || 'Nama berhasil diubah' };
+      }
+      throw new Error(json.detail || 'Gagal mengubah nama');
+    } catch (e: unknown) {
+      return { success: false, message: e instanceof Error ? e.message : 'Gagal mengubah nama' };
+    }
+  }
+
+  public static async restoreTrash(trashIds: string[]): Promise<{ success: boolean; message: string }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/trash/restore`, {
+        method: 'POST',
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ trashIds }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        this.clearAllCache();
+        return { success: true, message: json.message || `${trashIds.length} item berhasil dipulihkan` };
+      }
+      throw new Error(json.detail || 'Gagal memulihkan item');
+    } catch (e: unknown) {
+      return { success: false, message: e instanceof Error ? e.message : 'Gagal memulihkan item' };
+    }
+  }
+
+  public static async deleteTrashPermanent(trashIds: string[]): Promise<{ success: boolean; message: string }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/trash/delete`, {
+        method: 'POST',
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ trashIds }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        return { success: true, message: json.message || `${trashIds.length} item berhasil dihapus permanen` };
+      }
+      throw new Error(json.detail || 'Gagal menghapus item');
+    } catch (e: unknown) {
+      return { success: false, message: e instanceof Error ? e.message : 'Gagal menghapus item' };
+    }
+  }
+
+  public static async emptyTrash(): Promise<{ success: boolean; message: string }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/trash/empty`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        return { success: true, message: json.message || 'Tempat Sampah berhasil dikosongkan' };
+      }
+      throw new Error(json.detail || 'Gagal mengosongkan Tempat Sampah');
+    } catch (e: unknown) {
+      return { success: false, message: e instanceof Error ? e.message : 'Gagal mengosongkan Tempat Sampah' };
+    }
+  }
+
+  public static async updateTrashRetention(retentionDays: number): Promise<{ success: boolean; message: string; retentionDays: number }> {
+    try {
+      const res = await fetch(`${this.serverUrl}/api/trash/settings`, {
+        method: 'POST',
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ retentionDays }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        return { success: true, message: json.message || 'Masa simpan diperbarui', retentionDays: json.retentionDays || retentionDays };
+      }
+      throw new Error(json.detail || 'Gagal memperbarui masa simpan');
+    } catch (e: unknown) {
+      return { success: false, message: e instanceof Error ? e.message : 'Gagal memperbarui', retentionDays };
+    }
+  }
+
+  public static async uploadFiles(
+    storageId: string,
+    folderPath: string,
+    files: File[]
+  ): Promise<{ success: boolean; message: string; uploaded?: string[] }> {
+    try {
+      const formData = new FormData();
+      formData.append('storageId', storageId);
+      formData.append('folderPath', folderPath);
+      for (const f of files) {
+        formData.append('files', f);
+      }
+
+      const headers: Record<string, string> = {};
+      if (this.sessionToken) {
+        headers['X-Session-Token'] = this.sessionToken;
+      }
+
+      const res = await fetch(`${this.serverUrl}/api/upload`, {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+
+      if (res.ok) {
+        this.invalidateDirectoryCache(storageId);
+        const json = await res.json();
+        return {
+          success: true,
+          message: json.message || `${files.length} file berhasil diunggah`,
+          uploaded: json.uploaded,
+        };
+      }
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Gagal mengunggah file');
+    } catch (e: unknown) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : 'Gagal mengunggah file ke server',
       };
     }
   }

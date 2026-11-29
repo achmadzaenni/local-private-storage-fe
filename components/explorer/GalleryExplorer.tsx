@@ -1,21 +1,23 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { StorageItem, FileItem, ServerStatus, ViewMode, getMediaType } from '@/types/explorer';
 import { StorageApiService } from '@/services/storageApi';
 import { HeaderBar } from './HeaderBar';
 import { DisconnectedBanner } from './DisconnectedBanner';
 import { StorageSelectorModal } from './StorageSelectorModal';
 import { BreadcrumbNav } from './BreadcrumbNav';
-import { ActionBar } from './ActionBar';
+import { ActionBar, CategoryFilter, ExplorerSortOption } from './ActionBar';
 import { FileGrid } from './FileGrid';
 import { FileList } from './FileList';
 import { FileDetailModal } from './FileDetailModal';
 import { CreateFolderModal } from './CreateFolderModal';
 import { MoveFilesModal } from './MoveFilesModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
+import { RenameModal } from './RenameModal';
 import { ServerConfigModal } from './ServerConfigModal';
 import { MediaPlayerModal } from './MediaPlayerModal';
+import { TrashModal } from './TrashModal';
 import { FiRefreshCw, FiHardDrive } from 'react-icons/fi';
 
 export const GalleryExplorer: React.FC = () => {
@@ -29,7 +31,10 @@ export const GalleryExplorer: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>('/');
   const [items, setItems] = useState<FileItem[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [activeCategory, setActiveCategory] = useState<CategoryFilter>('all');
+  const [sortBy, setSortBy] = useState<ExplorerSortOption>('name_asc');
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
 
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
@@ -39,11 +44,14 @@ export const GalleryExplorer: React.FC = () => {
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState<boolean>(false);
   const [isMoveModalOpen, setIsMoveModalOpen] = useState<boolean>(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState<boolean>(false);
+  const [isTrashModalOpen, setIsTrashModalOpen] = useState<boolean>(false);
   const [detailItem, setDetailItem] = useState<FileItem | null>(null);
+  const [renameTargetItem, setRenameTargetItem] = useState<FileItem | null>(null);
 
   const [mediaPlayerIndex, setMediaPlayerIndex] = useState<number | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = (message: string) => {
     setToast(message);
@@ -52,11 +60,79 @@ export const GalleryExplorer: React.FC = () => {
     }, 3000);
   };
 
+  const categoryCounts = useMemo(() => {
+    let images = 0;
+    let videos = 0;
+    let audios = 0;
+    let folders = 0;
+    let others = 0;
+
+    items.forEach((item) => {
+      if (item.isDirectory) {
+        folders++;
+      } else {
+        const m = getMediaType(item);
+        if (m === 'image') images++;
+        else if (m === 'video') videos++;
+        else if (m === 'audio') audios++;
+        else others++;
+      }
+    });
+
+    return {
+      all: items.length,
+      image: images,
+      video: videos,
+      audio: audios,
+      folder: folders,
+      other: others,
+    };
+  }, [items]);
+
   const filteredItems = useMemo(() => {
-    if (!searchQuery.trim()) return items;
-    const q = searchQuery.toLowerCase().trim();
-    return items.filter((item) => item.name.toLowerCase().includes(q));
-  }, [items, searchQuery]);
+    let res = items.filter((item) => {
+      if (activeCategory === 'folder') {
+        if (!item.isDirectory) return false;
+      } else if (activeCategory !== 'all') {
+        if (item.isDirectory) return false;
+        const m = getMediaType(item);
+        if (activeCategory === 'other') {
+          if (m === 'image' || m === 'video' || m === 'audio') return false;
+        } else if (m !== activeCategory) {
+          return false;
+        }
+      }
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        return item.name.toLowerCase().includes(q);
+      }
+
+      return true;
+    });
+
+    res.sort((a, b) => {
+      if (a.isDirectory && !b.isDirectory) return -1;
+      if (!a.isDirectory && b.isDirectory) return 1;
+      switch (sortBy) {
+        case 'name_desc':
+          return b.name.localeCompare(a.name, undefined, { numeric: true, sensitivity: 'base' });
+        case 'date_desc':
+          return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+        case 'date_asc':
+          return (a.updatedAt || '').localeCompare(b.updatedAt || '');
+        case 'size_desc':
+          return (b.size || 0) - (a.size || 0);
+        case 'size_asc':
+          return (a.size || 0) - (b.size || 0);
+        case 'name_asc':
+        default:
+          return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      }
+    });
+
+    return res;
+  }, [items, activeCategory, searchQuery, sortBy]);
 
   const mediaItems = useMemo(() => {
     return filteredItems.filter((item) => {
@@ -143,11 +219,65 @@ export const GalleryExplorer: React.FC = () => {
     const initConnectionAndData = async () => {
       const status = await StorageApiService.checkConnection();
       setServerStatus(status);
-      await loadStorages();
+      if (status === 'connected') {
+        await loadStorages();
+      } else if (status === 'unauthorized') {
+        setIsServerConfigOpen(true);
+      } else {
+        await loadStorages();
+      }
     };
 
     initConnectionAndData();
   }, [loadStorages]);
+
+  useEffect(() => {
+    if (serverStatus !== 'connected' || !isLive || !currentStorage) return;
+
+    let eventSource: EventSource | null = null;
+    let pollInterval: NodeJS.Timeout | null = null;
+    let lastVersion = 0;
+
+    try {
+      const sseUrl = StorageApiService.getSyncEventsUrl();
+      eventSource = new EventSource(sseUrl);
+
+      eventSource.addEventListener('change', () => {
+        if (currentStorage) {
+          loadDirectoryContents(currentStorage.id, currentPath, true);
+        }
+      });
+
+      eventSource.onerror = () => {
+        if (eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+      };
+    } catch { }
+
+    pollInterval = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      const v = await StorageApiService.checkSyncVersion();
+      if (v !== null && v > lastVersion) {
+        if (lastVersion > 0 && currentStorage) {
+          loadDirectoryContents(currentStorage.id, currentPath, true);
+        }
+        lastVersion = v;
+      }
+    }, 8000);
+
+    return () => {
+      if (eventSource) {
+        eventSource.close();
+      }
+      if (pollInterval) {
+        clearInterval(pollInterval);
+      }
+    };
+  }, [serverStatus, isLive, currentStorage, currentPath, loadDirectoryContents]);
 
   const handleSelectStorage = (storage: StorageItem) => {
     setCurrentStorage(storage);
@@ -234,12 +364,16 @@ export const GalleryExplorer: React.FC = () => {
     return false;
   };
 
-  const handleMoveConfirm = async (targetFolderPath: string): Promise<boolean> => {
+  const handleMoveConfirm = async (
+    targetFolderPath: string,
+    targetStorageId: string
+  ): Promise<boolean> => {
     if (!currentStorage || selectedPaths.length === 0) return false;
     const res = await StorageApiService.moveItems(
       currentStorage.id,
       selectedPaths,
-      targetFolderPath
+      targetFolderPath,
+      targetStorageId
     );
     if (res.success) {
       showToast(res.message);
@@ -251,28 +385,35 @@ export const GalleryExplorer: React.FC = () => {
     return false;
   };
 
-  const handleCopyConfirm = async (targetFolderPath: string): Promise<boolean> => {
+  const handleCopyConfirm = async (
+    targetFolderPath: string,
+    targetStorageId: string
+  ): Promise<boolean> => {
     if (!currentStorage || selectedPaths.length === 0) return false;
     const res = await StorageApiService.copyItems(
       currentStorage.id,
       selectedPaths,
-      targetFolderPath
+      targetFolderPath,
+      targetStorageId
     );
     if (res.success) {
       showToast(res.message);
       setSelectedPaths([]);
-      await loadDirectoryContents(currentStorage.id, currentPath, true);
+      if (targetStorageId === currentStorage.id) {
+        await loadDirectoryContents(currentStorage.id, currentPath, true);
+      }
       return true;
     }
     showToast(res.message);
     return false;
   };
 
-  const handleDeleteConfirm = async (): Promise<boolean> => {
+  const handleDeleteConfirm = async (permanent: boolean = false): Promise<boolean> => {
     if (!currentStorage || selectedPaths.length === 0) return false;
     const res = await StorageApiService.deleteItems(
       currentStorage.id,
-      selectedPaths
+      selectedPaths,
+      permanent
     );
     if (res.success) {
       showToast(res.message);
@@ -285,6 +426,34 @@ export const GalleryExplorer: React.FC = () => {
     }
     showToast(res.message);
     return false;
+  };
+
+  const handleUploadClick = () => {
+    uploadInputRef.current?.click();
+  };
+
+  const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0 || !currentStorage) return;
+    const fileArray = Array.from(files);
+    setIsUploading(true);
+    showToast(`Mengunggah ${fileArray.length} file ke server laptop...`);
+    try {
+      const res = await StorageApiService.uploadFiles(
+        currentStorage.id,
+        currentPath,
+        fileArray
+      );
+      showToast(res.message);
+      if (res.success) {
+        await loadDirectoryContents(currentStorage.id, currentPath, true);
+      }
+    } finally {
+      setIsUploading(false);
+      if (uploadInputRef.current) {
+        uploadInputRef.current.value = '';
+      }
+    }
   };
 
   const handleDownload = (item: FileItem) => {
@@ -316,6 +485,21 @@ export const GalleryExplorer: React.FC = () => {
     return false;
   };
 
+  const handleRenameConfirm = async (item: FileItem, newName: string): Promise<boolean> => {
+    if (!currentStorage) return false;
+    const res = await StorageApiService.renameItem(currentStorage.id, item.path, newName);
+    showToast(res.message);
+    if (res.success) {
+      if (detailItem?.path === item.path) {
+        setDetailItem(null);
+      }
+      setSelectedPaths((prev) => prev.filter((p) => p !== item.path));
+      await loadDirectoryContents(currentStorage.id, currentPath, true);
+      return true;
+    }
+    return false;
+  };
+
   const handleSaveServerUrl = (url: string) => {
     StorageApiService.setServerUrl(url);
     setServerUrl(url);
@@ -339,11 +523,12 @@ export const GalleryExplorer: React.FC = () => {
         viewMode={viewMode}
         onOpenStorageSelector={() => setIsStorageModalOpen(true)}
         onOpenServerConfig={() => setIsServerConfigOpen(true)}
+        onOpenTrash={() => setIsTrashModalOpen(true)}
         onRefresh={handleRefresh}
         onToggleViewMode={() =>
           setViewMode((prev) => (prev === 'grid' ? 'list' : 'grid'))
         }
-        isLoading={isLoading}
+        isLoading={isLoading || isUploading}
       />
 
       {serverStatus === 'disconnected' && (
@@ -404,13 +589,27 @@ export const GalleryExplorer: React.FC = () => {
             onSearchChange={setSearchQuery}
             onToggleSelectAll={handleToggleSelectAll}
             onOpenCreateFolder={() => setIsCreateFolderOpen(true)}
+            onOpenUpload={handleUploadClick}
             onOpenMoveSelected={() => setIsMoveModalOpen(true)}
             onOpenCopySelected={() => setIsMoveModalOpen(true)}
             onOpenDeleteSelected={() => setIsDeleteModalOpen(true)}
+            onOpenRenameSelected={() => {
+              if (selectedPaths.length === 1) {
+                const target = items.find((i) => i.path === selectedPaths[0]);
+                if (target) {
+                  setRenameTargetItem(target);
+                }
+              }
+            }}
             onClearSelection={handleClearSelection}
+            activeCategory={activeCategory}
+            onCategoryChange={setActiveCategory}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            categoryCounts={categoryCounts}
           />
 
-          <main className="flex-1 pb-16 w-full">
+          <main className={`flex-1 w-full transition-all ${selectedPaths.length > 0 ? 'pb-28 sm:pb-16' : 'pb-16'}`}>
             {isLoading && items.length === 0 ? (
               <div className="py-32 flex flex-col items-center justify-center text-neutral-400 gap-3">
                 <FiRefreshCw className="animate-spin text-3xl text-blue-500" />
@@ -427,6 +626,7 @@ export const GalleryExplorer: React.FC = () => {
                 onOpenFileDetail={(item) => setDetailItem(item)}
                 onOpenMediaPlayer={handleOpenMediaPlayer}
                 onDownloadFile={handleDownload}
+                onRenameItem={(item) => setRenameTargetItem(item)}
               />
             ) : (
               <FileList
@@ -437,6 +637,7 @@ export const GalleryExplorer: React.FC = () => {
                 onOpenFileDetail={(item) => setDetailItem(item)}
                 onOpenMediaPlayer={handleOpenMediaPlayer}
                 onDownloadFile={handleDownload}
+                onRenameItem={(item) => setRenameTargetItem(item)}
               />
             )}
           </main>
@@ -486,6 +687,10 @@ export const GalleryExplorer: React.FC = () => {
           setDetailItem(null);
           handleOpenMediaPlayer(item);
         }}
+        onRename={(item) => {
+          setDetailItem(null);
+          setRenameTargetItem(item);
+        }}
       />
 
       <CreateFolderModal
@@ -498,6 +703,7 @@ export const GalleryExplorer: React.FC = () => {
       <MoveFilesModal
         isOpen={isMoveModalOpen}
         storageId={currentStorage?.id || ''}
+        storages={storages}
         sourcePaths={selectedPaths}
         currentPath={currentPath}
         onClose={() => setIsMoveModalOpen(false)}
@@ -511,6 +717,23 @@ export const GalleryExplorer: React.FC = () => {
         itemNames={selectedPaths.map((p) => p.split('/').pop() || p)}
         onClose={() => setIsDeleteModalOpen(false)}
         onConfirmDelete={handleDeleteConfirm}
+      />
+
+      <RenameModal
+        isOpen={renameTargetItem !== null}
+        item={renameTargetItem}
+        onClose={() => setRenameTargetItem(null)}
+        onRename={handleRenameConfirm}
+      />
+
+      <TrashModal
+        isOpen={isTrashModalOpen}
+        onClose={() => setIsTrashModalOpen(false)}
+        onRestored={() => {
+          if (currentStorage) {
+            loadDirectoryContents(currentStorage.id, currentPath, true);
+          }
+        }}
       />
 
       <ServerConfigModal
@@ -533,6 +756,15 @@ export const GalleryExplorer: React.FC = () => {
         onSelectIndex={(idx) => setMediaPlayerIndex(idx)}
         onDownload={handleDownload}
         onDeleteMedia={handleDeleteSingleMedia}
+      />
+
+      <input
+        type="file"
+        ref={uploadInputRef}
+        multiple
+        accept="image/*,video/*"
+        onChange={handleFilesSelected}
+        className="hidden"
       />
     </div>
   );

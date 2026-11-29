@@ -28,9 +28,15 @@ Aplikasi penjelajah file, galeri foto, dan pemutar multimedia mobile-first yang 
 - **Preview Foto Halus (Anti-Lag)**:
   - Menggunakan *background preloading* (memuat gambar sebelum dan sesudah secara paralel di memori browser).
   - Gestur geser (*swipe*) sentuhan yang mulus dan tombol hapus langsung di mode layar penuh.
-- **Sistem Sesi Aman (OTP Pairing)**:
+- **Sistem Sesi Aman Dinamis (OTP Pairing)**:
   - Akses publik aman tanpa perlu register/login atau database.
-  - Kode OTP 6 digit tercetak di terminal laptop dan tersimpan otomatis (*persistent*), sehingga cukup dipasangkan sekali.
+  - Setiap kali server Python dinyalakan kembali, sistem secara otomatis menghasilkan kode OTP baru yang acak dan segar demi keamanan maksimal.
+  - Tersedia tombol **Quick Connect 1-Klik**: Cukup salin tautan instan dari terminal (format `URL#OTP`) dan tempel di aplikasi untuk otomatis menghubungkan dan memvalidasi dalam 1 kali klik.
+  - Tombol regenerasi OTP langsung dari UI tanpa perlu membuka ulang terminal laptop.
+- **Rendering Cepat & Thumbnail Terkompresi (Pillow WebP)**:
+  - Pembuatan thumbnail otomatis berbasis Pillow yang di-cache di folder `.thumb_cache`.
+  - Mengurangi ukuran beban foto kamera dari 10-25 MB menjadi ~15 KB WebP saat tampil di grid, memangkas penggunaan bandwidth hingga 99.9% dan melipatgandakan kecepatan muat.
+  - Optimasi CSS `content-visibility: auto`, pemuatan bertahap (*chunked pagination*), dan `decoding="async"` untuk pengalaman *scrolling* dan *swiping* yang halus di HP.
 
 ---
 
@@ -78,23 +84,31 @@ Aplikasi penjelajah file, galeri foto, dan pemutar multimedia mobile-first yang 
 
 ---
 
-## Akses Jarak Jauh via Data Seluler (Mobile Data / Luar Rumah)
+## Akses Jarak Jauh via Data Seluler & Solusi Aplikasi HP (Capacitor JS)
 
-Agar aplikasi dapat diakses dari HP menggunakan paket data (di luar WiFi rumah), gunakan Cloudflare Tunnel gratis:
+Ketika aplikasi dikonversi menjadi aplikasi Android (.apk) via Capacitor JS, frontend web sudah terinstal langsung di dalam HP Anda. Untuk menyambungkan ke laptop dari data seluler tanpa WiFi lokal, ada 2 opsi:
 
-### Cara Praktis (Cukup 1 URL Cloudflare)
-
+### Solusi 1: Quick Connect 1-Klik (Menggunakan Quick Tunnel Sementara)
 1. Di terminal laptop, jalankan:
    ```bash
-   cloudflared tunnel --url http://localhost:3000
+   cloudflared tunnel --url http://localhost:5000
    ```
-2. Cloudflare akan memberikan URL publik HTTPS gratis (contoh: `https://galeri-laptop.trycloudflare.com`).
-3. Buka URL tersebut di browser HP Anda.
-4. Pada tampilan web di HP:
-   - Klik indikator koneksi atau menu **Pengaturan Server & Sesi Aman**.
-   - Masukkan 6 karakter **Kode OTP** yang tampil di terminal laptop.
-   - Klik **Pasangkan**.
-5. Server otomatis terhubung dan file laptop Anda dapat diakses dari mana saja.
+2. Terminal laptop akan menampilkan format Quick Connect instan:
+   ```text
+   https://arrange-outcomes-howto-sides.trycloudflare.com#B7E209
+   ```
+3. Di aplikasi HP, buka menu pengaturan server, tempelkan tautan tersebut pada kolom **Quick Connect 1-Klik**, lalu klik **Sambungkan**. URL dan OTP otomatis terisi dan terhubung seketika.
+
+### Solusi 2: Cloudflare Named Tunnel (Rekomendasi Terbaik: Domain Permanen)
+Jika Anda tidak ingin mengganti URL setiap kali di aplikasi HP:
+1. Hubungkan domain pribadi gratis (atau subdomain Cloudflare Zero Trust) menggunakan Cloudflare Named Tunnel:
+   ```bash
+   cloudflared tunnel create storage-laptop
+   cloudflared tunnel route dns storage-laptop storage.domainanda.com
+   cloudflared tunnel run --url http://localhost:5000 storage-laptop
+   ```
+2. Di aplikasi HP / Capacitor APK, simpan URL permanen tersebut sekali saja (misal: `https://storage.domainanda.com`).
+3. Anda tidak perlu pernah mengubah URL lagi di APK! Setiap kali menyalakan laptop, Anda hanya perlu memasukkan 6 karakter kode OTP baru yang tertera di terminal laptop.
 
 ---
 
